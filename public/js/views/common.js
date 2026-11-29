@@ -2,7 +2,7 @@
 // and the calendar subscription card.
 import { h, icon, card, dayChips, personRow, openSheet, copyText, toast, notice, callChip, numberButtons, smsHref } from "../ui.js";
 import { fmtDate, addDays, relDay, monthKey, fmtMonth, diffDays, dow, DOW_SHORT, fmtTime, nowMinutesLocal, todayLocal } from "../../core/dates.js";
-import { headline } from "../../core/model.js";
+import { headline, conflictLine } from "../../core/model.js";
 import { openEventSheet } from "./events.js";
 import { SITES } from "../../core/codes.js";
 import { cleanAttending, inCharge, mdaNames, mdaText, spotOf, SPOTS } from "../../core/attendings.js";
@@ -466,6 +466,18 @@ export function postedLine(ctx, date, lead = "OR sheet posted") {
   return [`${lead} ${clockAt(sheet.postedAt, today)}`, edited ? h("b", null, ` · updated ${clockAt(sheet.editedAt, today)}`) : null];
 }
 
+// When the OR sheet and the call sheet disagree about someone's day (model.js day()), right under
+// the day: both, so nobody has to guess which one the app went with.
+export function conflictNote(ctx, d) {
+  const text = conflictLine(d, { you: d.pid === ctx.state.me });
+  return text ? h("p", { class: `conflict-note${d.conflict.kind === "night" ? " soft" : ""}`, role: "note" }, icon("alert"), h("span", null, text)) : null;
+}
+
+// A day from a month whose call sheet is still a draft ("1st draft" in its file name).
+export function callDraftNote(ctx, date) {
+  return ctx.model.callDraft(date) ? h("p", { class: "tiny muted", style: { margin: "8px 0 0" } }, `From ${fmtMonth(date.slice(0, 7)).split(" ")[0]}'s draft call sheet: it may still change.`) : null;
+}
+
 export function openDaySheet(ctx, pid, date) {
   const { model } = ctx;
   const d = model.day(pid, date);
@@ -478,6 +490,8 @@ export function openDaySheet(ctx, pid, date) {
       h("div", { class: "subtitle" }, [d.rotation || d.label, site].filter(Boolean).join(" · ")),
       h("div", { class: "chips" }, dayChips(d)),
       d.raw && d.raw !== d.code ? h("p", { class: "tiny muted", style: { margin: "8px 0 0" } }, `Call sheet: "${d.raw}"`) : null,
+      conflictNote(ctx, d),
+      callDraftNote(ctx, date),
     ),
   );
   const rooms = assignmentList(ctx, d);

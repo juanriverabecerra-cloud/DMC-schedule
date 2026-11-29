@@ -1,6 +1,6 @@
 // DOM helpers and shared components. Text always goes in through text nodes, never innerHTML.
 import { fmtRange } from "../core/dates.js";
-import { siteName, headline } from "../core/model.js";
+import { siteName, headline, conflictLine } from "../core/model.js";
 import { prettyDigits, numberTag } from "../core/directory.js";
 
 export function h(tag, props, ...children) {
@@ -187,7 +187,9 @@ export function personRow(ctx, d, { sub, side, chips = true, onClick } = {}) {
   return h("li", { class: "row tap", onclick: onClick || (() => ctx.go(`p/${d.pid}`)) },
     avatar(model, d.pid),
     h("div", { class: "main" },
-      h("div", { class: "name" }, h("span", { class: "n" }, model.name(d.pid)), classPill(p?.cls), ctx.state.me === d.pid ? h("span", { class: "pill" }, "You") : null),
+      h("div", { class: "name" }, h("span", { class: "n" }, model.name(d.pid)), classPill(p?.cls), ctx.state.me === d.pid ? h("span", { class: "pill" }, "You") : null,
+        // The OR sheet and the call sheet disagree about this day (model.js day()).
+        d.conflict && d.conflict.kind !== "night" ? h("span", { class: "pill differ", title: conflictLine(d, { you: ctx.state.me === d.pid }) }, "Sheets differ") : null),
       desc ? h("div", { class: "sub" }, desc) : null,
       chips ? h("div", { class: "chips", style: { marginTop: "5px" } }, dayChips(d, { withTime: false })) : null,
     ),

@@ -5,7 +5,7 @@ import { cleanMail, ingestMail, senderRules, SENDER_SALT } from "../../lib/mail-
 import { demoDataset, demoStore } from "../../lib/demo.js";
 import { widgetFeed, planFromQuery } from "../../lib/widget-feed.js";
 import {
-  normalizeDataset, withDataset, mergeCallWorkbook, mergeRotationsWorkbook, setDaily, deleteDaily, setDirectory, setSettings, setDidactics, deleteDidactics, removePerson, updatePerson, setFairness,
+  normalizeDataset, withDataset, mergeCallWorkbook, mergeRotationsWorkbook, setDaily, deleteDaily, setDirectory, setSettings, setDidactics, deleteDidactics, removePerson, updatePerson, setFairness, roomKeys,
 } from "../../lib/dataset.js";
 import { createModel } from "../../public/core/model.js";
 import { buildIcs, feedRange } from "../../public/core/ics.js";
@@ -656,6 +656,8 @@ export default async function handler(req) {
           // When phones were told, and when it last changed, are the server's own record, whatever
           // the editor sends back.
           const out = setDaily(d, date, { ...body, hasPhoto, postedAt: d.daily[date]?.postedAt || "", editedAt: new Date().toISOString() });
+          // An admin's own fix is what the day is from now on: the live sheet is compared with it.
+          if (out.daily.postedAt) out.daily.postedKeys = roomKeys(out.daily);
           // The first save of a day's sheet tells everyone; a later fix only when the admin asks.
           willSend = (isNew || body.notify === true) && shouldAlert(date, todayLocal());
           if (willSend) markAnnounced(sync, d, date);

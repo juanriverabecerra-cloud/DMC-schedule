@@ -18,7 +18,8 @@ export default async function handler(req) {
     const photo = await st.getBytes(`inbox/${id}`);
     if (!photo) throw new Error("The photo was not found.");
     const ds = (await st.getJSON("dataset")) || { people: [] };
-    const residents = (ds.people || []).filter((p) => !p.hidden)
+    // Only residents still here: a graduate's surname mustn't be offered for a name on today's sheet.
+    const residents = (ds.people || []).filter((p) => !p.hidden && !p.former)
       .map((p) => ({ last: p.last, name: displayName(p), cls: p.cls }))
       .sort((a, b) => a.last.localeCompare(b.last));
     const result = await readDailyPhoto({ bytes: photo.data, mediaType: photo.contentType, today: todayLocal(), residents });

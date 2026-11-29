@@ -6,7 +6,7 @@ import { todayLocal, addDays, diffDays, fmtDate, fmtTime, fmtMonth, addMonths, D
 import { KINDS, SERIES, ROLES, OWN_ROLES, clock, parseClock, cleanPersonName } from "../../core/didactics.js";
 import { renderFairness } from "./fairness.js";
 import { renderInbox, inboxCounts, loadInbox } from "./inbox.js";
-import { roleWord } from "../../core/model.js";
+import { roleWord, conflictLine } from "../../core/model.js";
 import { formatDirectoryText } from "../../core/directory.js";
 import { createMatcher, splitNames, isCrnaMark } from "../../core/names.js";
 import { DEFAULT_SETTINGS, FILL_TAG_LABELS, mergeSettings } from "../../core/codes.js";
@@ -234,6 +234,20 @@ function dailySection(ctx, status) {
       }) }, icon("x")) : null);
   }
 
+  // What to fix on a day's sheet: names that matched nobody, and residents the OR sheet places
+  // where the call sheet doesn't (model.js day()). The app shows both to the resident meanwhile.
+  function checks(date) {
+    const model = ctx.state.model;
+    const dl = model.daily(date);
+    if (!dl) return null;
+    const differ = model.people.map((p) => model.day(p.id, date)).filter((d) => d.conflict);
+    const missed = [...new Set(dl.unmatched.map((u) => `"${u.name}" (${u.where}${u.among ? `: ${u.among.map((id) => model.name(id)).join(" or ")}` : ""})`))];
+    if (!differ.length && !missed.length) return null;
+    return notice("warn", "alert", h("b", null, `${fmtDate(date)}: `),
+      differ.length ? `${differ.map((d) => `${model.name(d.pid)}: ${conflictLine(d, { you: false })}`).join(" ")} ` : "",
+      missed.length ? `Not matched to a resident: ${missed.join(", ")}.` : "");
+  }
+
   function draw() {
     const today = todayLocal();
     const tomorrow = addDays(today, 1);
@@ -244,6 +258,7 @@ function dailySection(ctx, status) {
         h("button", { class: "btn", onclick: () => openEditor(ctx, tomorrow, daily(tomorrow) || {}, { onSaved: draw }) }, icon("edit"), "Enter by hand")),
       progress,
       h("ul", { class: "list", style: { marginTop: "10px" } }, dayRow(tomorrow, "Tomorrow"), dayRow(today, "Today")),
+      checks(tomorrow), checks(today),
       h("label", { class: "field", style: { marginTop: "8px" } }, h("span", null, "Another day"),
         h("input", { class: "input", type: "date", onchange: (e) => e.target.value && openEditor(ctx, e.target.value, daily(e.target.value) || {}, { onSaved: draw }) })),
       status && !status.configured?.ai ? h("p", { class: "disclaimer" }, "Photo reading is off: add ANTHROPIC_API_KEY in Netlify to turn it on. Photos are still attached so residents can view them.") : null,

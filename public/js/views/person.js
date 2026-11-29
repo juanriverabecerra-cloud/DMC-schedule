@@ -4,7 +4,7 @@ import { headline } from "../../core/model.js";
 import { SITES, GROUP_COLORS, groupOfRotation } from "../../core/codes.js";
 import { hoursReport } from "../../core/hours.js";
 import { actualFor } from "../logged.js";
-import { openDaySheet, subscribeCard } from "./common.js";
+import { openDaySheet, subscribeCard, conflictNote, callDraftNote } from "./common.js";
 import { didacticsPersonCard } from "./didactics.js";
 import { goldenDays } from "../../core/daysoff.js";
 import { dayDecor } from "../../core/decor.js";
@@ -94,7 +94,9 @@ export function renderPerson(ctx, pid) {
     h("div", { class: "eyebrow" }, state.date === state.today ? `Today · ${fmtDate(state.date, "long")}` : fmtDate(state.date, "long")),
     h("h2", { style: { fontSize: "20px" } }, headline(d)),
     h("div", { class: "subtitle" }, [d.rotation || d.label, SITES[d.site]?.short].filter(Boolean).join(" · ")),
-    h("div", { class: "chips" }, dayChips(d))));
+    h("div", { class: "chips" }, dayChips(d)),
+    conflictNote(ctx, d),
+    callDraftNote(ctx, state.date)));
 
   let month = state.personMonth?.[pid] || monthKey(state.date);
   const gridHolder = h("div");

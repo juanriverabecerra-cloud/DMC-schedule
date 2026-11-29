@@ -2,7 +2,7 @@
 import { h, icon, avatar, toast, append, closeSheet, splitColumns } from "./ui.js";
 import { api, local, fetchDataset } from "./api.js";
 import { createModel } from "../core/model.js";
-import { todayLocal, addDays, diffDays, relDay, parts, MONTH_SHORT, DOW_SHORT, dow, nowMinutesLocal } from "../core/dates.js";
+import { todayLocal, addDays, diffDays, relDay, parts, MONTH_SHORT, DOW_SHORT, dow, nowMinutesLocal, fmtDate, fmtTime } from "../core/dates.js";
 import { dayGaps } from "../core/gaps.js";
 import { relevantTo } from "../core/didactics.js";
 import { screenLayout } from "../core/screen.js";
@@ -126,6 +126,11 @@ async function reload({ quiet = false, soft = false } = {}) {
       if (!soft || (DATED.has(route().name) && !typing)) render();
     }
     state.error = null;
+    // When this phone last had the schedule from the server: shown above the date while it can't
+    // reach it, so an old copy is never taken for the latest one.
+    state.syncedAt = Date.now();
+    local.set("syncedAt", state.syncedAt);
+    if (state.offline) { state.offline = false; topbar(route()); }
     // Admin devices check the requests inbox whenever the app comes back into view.
     if (state.model) loadInbox(ctx(), { force: true });
     syncAlerts(state.me || null);
@@ -136,7 +141,11 @@ async function reload({ quiet = false, soft = false } = {}) {
       state.admin = false;
       state.error = "The passcode changed or expired. Enter it again.";
       go("setup");
-    } else if (!quiet) toast(navigator.onLine ? err.message : "Offline — showing the last saved schedule");
+    } else {
+      state.offline = true;
+      if (state.model) topbar(route());
+      if (!quiet) toast(navigator.onLine ? err.message : "Offline — showing the last saved schedule");
+    }
   } finally {
     state.loading = false;
   }
@@ -158,6 +167,15 @@ function howFar(date, today) {
   const n = diffDays(today, date);
   if (Math.abs(n) <= 1) return relDay(date, today);
   return n > 0 ? `In ${n} days` : `${-n} days ago`;
+}
+
+// "Offline · as of 7:42a" (or "as of Sun 11/29 7:42a" from an earlier day).
+function asOf() {
+  const at = state.syncedAt || local.get("syncedAt");
+  if (!at) return "Offline";
+  const when = new Date(at);
+  const day = todayLocal(when);
+  return `Offline · as of ${day === state.today ? "" : `${fmtDate(day)} `}${fmtTime(nowMinutesLocal(when))}`;
 }
 
 let hintCounted = false;
@@ -186,7 +204,7 @@ function topbar(r) {
       h("button", { class: "iconbtn", "aria-label": "Previous day", onclick: () => setDate(addDays(state.date, -1)) }, icon("left")),
       h("div", { class: "datenav" },
         h("div", { class: "label" },
-          h("span", { class: "sub" }, howFar(state.date, state.today)),
+          state.offline ? h("span", { class: "sub offline" }, asOf()) : h("span", { class: "sub" }, howFar(state.date, state.today)),
           `${DOW_SHORT[dow(state.date)]}, ${MONTH_SHORT[m - 1]} ${d}`,
           input),
       ),

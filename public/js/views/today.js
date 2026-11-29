@@ -8,7 +8,7 @@ import { SITES } from "../../core/codes.js";
 import { weekHours, hoursReport } from "../../core/hours.js";
 import { actualFor, hoursBasis } from "../logged.js";
 import { dayGaps } from "../../core/gaps.js";
-import { assignmentList, teammates, upcomingList, subscribeCard, openDaySheet, draftNote, postedLine, runnerCard, runnerName, tomorrowActions, spotCard } from "./common.js";
+import { assignmentList, teammates, upcomingList, subscribeCard, openDaySheet, draftNote, postedLine, runnerCard, runnerName, tomorrowActions, spotCard, conflictNote, callDraftNote } from "./common.js";
 import { chargeLine } from "../../core/alerts.js";
 import { spotOf } from "../../core/attendings.js";
 import { didacticsDayCard } from "./didactics.js";
@@ -31,6 +31,7 @@ function shortCode(d) {
   if (d.status === "vacation") return "Vac";
   if (d.status === "postcall") return "PC";
   if (d.status === "holiday") return "Hol";
+  if (d.away) return d.raw;
   if (d.status === "off") return "Off";
   if (d.status === "work") return d.code || d.raw || "•";
   return "";
@@ -242,6 +243,8 @@ export function renderToday(ctx) {
         d.late ? h("p", { class: "small muted", style: { margin: "10px 0 0" } }, "You're the late resident: finish at your site, then help at Harper until 6p.") : null,
         d.call === "24" ? h("p", { class: "small muted", style: { margin: "10px 0 0" } }, "24-hour call tonight (6a–6a), same as H1.") : null,
         d.code === "11-9" && !d.call ? h("p", { class: "small muted", style: { margin: "10px 0 0" } }, "11 to 9 rotation: OB at Hutzel, Monday to Friday, 11a–9p.") : null,
+        conflictNote(ctx, d),
+        callDraftNote(ctx, state.date),
         touch ? h("p", { class: `touch${touch.gold ? " gold" : ""}` }, icon(touch.icon), h("span", null, touch.text)) : null,
       );
     },

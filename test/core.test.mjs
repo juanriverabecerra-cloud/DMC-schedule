@@ -102,21 +102,57 @@ test("tonight lists night float, seniors and cardiac call", () => {
 
 test("daily sheet roles: rooms, JA by initials, breaks, CRNA rooms", () => {
   const ds = dataset();
-  setDaily(ds, "2026-11-03", {
+  setDaily(ds, "2026-11-02", {
     rooms: [
-      { or: "5", surgeon: "Surgeon A", time: "8:00", cases: "2", mda: "Attending A", staff: "Doe/Leed", ja: "PO", breaks: "Lee" },
+      { or: "5", surgeon: "Surgeon A", time: "8:00", cases: "2", mda: "Attending A", staff: "Doe/Leed", ja: "KVT", breaks: "Garcia" },
       { or: "6", surgeon: "Surgeon B", time: "9:00", cases: "1", mda: "Attending B", staff: "X" },
     ],
     night: ["Lee"],
   });
   const m = createModel(ds);
-  const doe = m.day("doe-jane", "2026-11-03");
+  const doe = m.day("doe-jane", "2026-11-02");
   assert.equal(doe.roles[0].kind, "room");
   assert.equal(doe.roles[0].with[0].id, "leed-ana");
-  assert.equal(m.day("ortiz-paul", "2026-11-03").roles[0].kind, "ja");
-  assert.equal(m.day("lee-sam", "2026-11-03").roles.find((r) => r.kind === "breaks").rooms[0].or, "5");
-  assert.equal(m.daily("2026-11-03").rooms[1].crna, true);
-  assert.equal(m.daily("2026-11-03").unmatched.length, 0);
+  assert.equal(m.day("van-tran-kim", "2026-11-02").roles[0].kind, "ja");
+  assert.equal(m.day("garcia-lopez-maria", "2026-11-02").roles.find((r) => r.kind === "breaks").rooms[0].or, "5");
+  assert.equal(m.day("lee-sam", "2026-11-02").roles[0].kind, "night"); // night float, on the sheet's night coverage
+  assert.equal(m.daily("2026-11-02").rooms[1].crna, true);
+  assert.equal(m.daily("2026-11-02").unmatched.length, 0);
+  assert.equal(m.people.some((p) => m.day(p.id, "2026-11-02").conflict), false);
+});
+
+test("when the OR sheet and the call sheet disagree, the day says both", async () => {
+  const { whereLine, sheetConcerns } = await import("../public/core/alerts.js");
+  const { conflictLine, headline } = await import("../public/core/model.js");
+  const ds = dataset();
+  // 11/3: Leed is on vacation, Ortiz is off after the 10p–7a, Lee is on night float.
+  setDaily(ds, "2026-11-03", {
+    rooms: [{ or: "5", surgeon: "Surgeon A", time: "8:00", cases: "2", mda: "Quill", staff: "Doe/Leed", ja: "PO", breaks: "Lee" }],
+    opsc: { residents: ["Van Tran"] },
+  });
+  // 11/6: a Friday. The night list is Thursday's, copied: Lee isn't on nights.
+  setDaily(ds, "2026-11-06", { rooms: [{ or: "5", surgeon: "Surgeon A", staff: "Doe" }], night: ["Lee"] });
+  const m = createModel(ds);
+  const leed = m.day("leed-ana", "2026-11-03");
+  assert.equal(leed.status, "vacation");
+  assert.equal(leed.conflict.kind, "status");
+  assert.deepEqual(leed.roles, []); // the day stays the call sheet's...
+  assert.equal(headline(leed), "Vacation · OR sheet says OR 5 · Quill"); // ...with the OR sheet's place beside it
+  assert.match(whereLine(leed), /OR sheet has you at OR 5 · Quill, but the call sheet has you on vacation\. Check with the board runner/);
+  assert.equal(sheetConcerns(leed), true); // put in a room on vacation: they hear about it
+  assert.match(conflictLine(leed, { you: false }), /has them at OR 5 · Quill, but the call sheet has them on vacation\.$/);
+  assert.equal(m.day("ortiz-paul", "2026-11-03").conflict.call, "post-call");
+  assert.equal(m.day("lee-sam", "2026-11-03").conflict.call, "night float");
+  // A list copied from the day before (OPSC) on a working day isn't a conflict about status...
+  const kvt = m.day("van-tran-kim", "2026-11-03");
+  assert.equal(kvt.conflict, undefined);
+  // ...and the room's partner keeps their room.
+  assert.equal(m.day("doe-jane", "2026-11-03").roles[0].kind, "room");
+  // Friday's night list names someone off nights: noted, and not on their day.
+  const fri = m.day("lee-sam", "2026-11-06");
+  assert.equal(fri.conflict.kind, "night");
+  assert.equal(fri.roles.some((r) => r.kind === "night"), false);
+  assert.ok(!/night coverage/.test(whereLine(fri)));
 });
 
 test("hours: merges overlapping shifts and flags long stretches", () => {
@@ -1781,4 +1817,133 @@ test("program events go in each resident's calendar feed, timed in Detroit or al
   assert.deepEqual(eventClasses("CA-2 and CA-3 residents"), ["CA-2", "CA-3"]);
   assert.deepEqual(eventClasses("Interns"), ["PGY-1"]);
   assert.deepEqual(eventClasses("Residents going to the ASA"), []);
+});
+
+// Synthetic people for the checks found in a read of every resident's days (Nov 2026).
+function auditDataset() {
+  const person = (id, last, first, cls) => ({ id, last, first, preferred: first, cls, canonical: `${last}, ${first}`, aliases: [] });
+  const people = [
+    person("sable-rae", "Sable", "Rae", "CA-3"), person("sable-jen", "Sable", "Jen", "CA-3"),
+    person("thorne-max", "Thorne", "Max", "CA-2"), person("marsh-ivy", "Marsh", "Ivy", "CA-2"), person("wren-tom", "Wren", "Tom", "CA-1"),
+  ];
+  const rows = {
+    "sable-rae": { cls: "CA-3", rotation: "NORA", days: { 1: { t: "NORA" }, 2: { t: "NORA" } } },
+    "sable-jen": { cls: "CA-3", rotation: "Obstetrics", days: { 1: { t: "OB" }, 2: { t: "OB" } } },
+    "thorne-max": { cls: "CA-2", rotation: "Basic Anesthesia", days: { 1: { t: "Vac" }, 2: { t: "BA" } } },
+    "marsh-ivy": { cls: "CA-2", rotation: "Acute Pain", days: { 1: { t: "ASA" }, 2: { t: "AD" }, 3: { t: "AP" } } },
+    // Christmas is Friday 12/25: the holiday and its weekend are shaded like a vacation block.
+    // 12/14-12/17 is a shaded weekday block with nothing written: a vacation.
+    "wren-tom": { cls: "CA-1", rotation: "Basic Anesthesia", days: { 14: { f: "FAE2D5" }, 15: { f: "FAE2D5" }, 16: { f: "FAE2D5" }, 17: { f: "FAE2D5" }, 25: { f: "FAE2D5" }, 26: { f: "FAE2D5" }, 27: { f: "FAE2D5" } } },
+  };
+  return { people, months: { "2026-12": { rows, days: 31 } }, rotations: {}, daily: {}, directory: { people: {}, places: [] }, settings: {} };
+}
+
+test("codes the app doesn't know are shown as typed, never as the month's rotation; a conference is away", () => {
+  const m = createModel(auditDataset());
+  const asa = m.day("marsh-ivy", "2026-12-01");
+  assert.equal(asa.status, "off"); // at the ASA meeting: not at work, no hours
+  assert.equal(asa.away, true);
+  assert.equal(asa.label, "ASA conference");
+  assert.deepEqual(asa.shifts, []);
+  const ad = m.day("marsh-ivy", "2026-12-02");
+  assert.equal(ad.label, "AD");
+  assert.equal(ad.code, null); // not Acute Pain...
+  assert.equal(ad.site, null); // ...and not at Harper
+  assert.equal(ad.unknownCode, "AD");
+  assert.equal(m.day("marsh-ivy", "2026-12-03").code, "AP");
+});
+
+test("a holiday weekend is off, not vacation; a shaded weekday block is vacation", () => {
+  const m = createModel(auditDataset());
+  assert.equal(m.day("wren-tom", "2026-12-25").status, "holiday");
+  assert.equal(m.day("wren-tom", "2026-12-26").status, "off");
+  assert.equal(m.day("wren-tom", "2026-12-27").status, "off");
+  assert.equal(m.day("wren-tom", "2026-12-15").status, "vacation");
+});
+
+test("two residents with one surname: a name is read as the one working where it's written", () => {
+  const ds = auditDataset();
+  setDaily(ds, "2026-12-02", {
+    rooms: [{ or: "5", surgeon: "A", staff: "Sable" }, { or: "6", surgeon: "B", staff: "Thorn" }],
+    ob: { mda: "Quill", residents: ["Sable"] },
+    notes: ["Sable to help in OR 9"],
+  });
+  const m = createModel(ds);
+  assert.equal(m.day("sable-rae", "2026-12-02").roles[0].or, "5"); // NORA, at Harper: the OR room
+  assert.equal(m.day("sable-jen", "2026-12-02").roles[0].kind, "ob"); // OB, at Hutzel: the OB box
+  assert.equal(m.day("thorne-max", "2026-12-02").roles[0].or, "6"); // a misspelling of someone working at Harper
+  // A note naming only the shared surname isn't put on either day.
+  assert.deepEqual(m.day("sable-rae", "2026-12-02").sheetNotes, []);
+  // A misspelling isn't read as someone who isn't working: on vacation on 12/1, "Thorn" matches nobody.
+  setDaily(ds, "2026-12-01", { rooms: [{ or: "6", surgeon: "B", staff: "Thorn" }] });
+  const m1 = createModel(ds);
+  assert.deepEqual(m1.day("thorne-max", "2026-12-01").roles, []);
+  assert.equal(m1.daily("2026-12-01").unmatched[0].name, "Thorn");
+});
+
+test("an Egress tab still dated another day says nothing about this one", () => {
+  const ds = auditDataset();
+  const sheet = (egressDate) => ({
+    rooms: [{ or: "5", surgeon: "A", staff: "Thorne" }], egressDate,
+    egress: { attendings: [{ slot: "Board Runner", name: "Quill" }, { slot: "H1 (MOR call)", name: "Rook" }], residents: [{ name: "Marsh", where: "PACU" }] },
+  });
+  setDaily(ds, "2026-12-03", sheet("2026-12-02"));
+  let m = createModel(ds);
+  assert.equal(m.daily("2026-12-03").egressStale, true);
+  assert.deepEqual(m.daily("2026-12-03").attendings, []);
+  assert.equal(m.daily("2026-12-03").runner.mda, null);
+  assert.deepEqual(m.day("marsh-ivy", "2026-12-03").roles, []);
+  setDaily(ds, "2026-12-03", sheet("2026-12-03"));
+  m = createModel(ds);
+  assert.equal(m.daily("2026-12-03").runner.mda.name, "Quill");
+  assert.equal(m.day("marsh-ivy", "2026-12-03").roles[0].where, "PACU");
+});
+
+test("a call workbook's older tab never replaces that month; a draft says so", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  const { mergeCallWorkbook } = await import("../lib/dataset.js");
+  const cell = (ref, v) => `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`;
+  const col = (n) => { let s = ""; for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  const monthSheet = (days, code) => `<worksheet><sheetData>${[
+    `<row r="1">${cell("A1", "Resident")}${cell("B1", "Number")}${cell("C1", "Rotation")}${Array.from({ length: days }, (_, i) => cell(`${col(3 + i)}1`, String(i + 1))).join("")}</row>`,
+    `<row r="2">${cell("A2", "CA-1")}</row>`,
+    `<row r="3">${cell("A3", "Wren, Tom")}${cell("C3", "Basic Anesthesia")}${cell("D3", code)}</row>`,
+  ].join("")}</sheetData></worksheet>`;
+  const book = (sheets) => zipSync({
+    "xl/workbook.xml": strToU8(`<workbook><sheets>${sheets.map(([name], i) => `<sheet name="${name}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`),
+    "xl/_rels/workbook.xml.rels": strToU8(`<Relationships>${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}</Relationships>`),
+    ...Object.fromEntries(sheets.map(([, xml], i) => [`xl/worksheets/sheet${i + 1}.xml`, strToU8(xml)])),
+  });
+  const ds = { people: [], months: {}, rotations: {}, rosters: {}, interns: { weeks: {}, pat: {} }, daily: {}, log: [] };
+  mergeCallWorkbook(ds, book([["NOVEMBER, 2026", monthSheet(30, "OPSC")]]), "NOVEMBER 2026 Call Schedule.xlsx");
+  const res = mergeCallWorkbook(ds, book([["NOVEMBER, 2026", monthSheet(30, "OLD")], ["DECEMBER, 2026", monthSheet(31, "BA")]]), "DECEMBER 2026 Call Schedule (1st draft).xlsm");
+  assert.equal(ds.months["2026-11"].rows["wren-tom"].days[1].t, "OPSC"); // November's own upload stands
+  assert.equal(ds.months["2026-12"].rows["wren-tom"].days[1].t, "BA");
+  assert.deepEqual(res.months.map((x) => x.month), ["2026-12"]);
+  assert.ok(res.warnings.some((w) => /didn't replace the 2026-11/.test(w)));
+  assert.equal(ds.months["2026-12"].draft, true);
+  assert.equal(ds.months["2026-11"].draft, false);
+  assert.equal(createModel({ ...ds, settings: {}, directory: { people: {}, places: [] } }).callDraft("2026-12-05"), true);
+  // Someone on November's sheet but not December's has left, unless the year's roster still lists them.
+  const two = (code) => monthSheet(31, code).replace("</sheetData>", `<row r="4">${cell("A4", "Marsh, Ivy")}${cell("D4", code)}</row></sheetData>`);
+  const ds2 = { people: [], months: {}, rotations: {}, rosters: {}, interns: { weeks: {}, pat: {} }, daily: {}, log: [] };
+  mergeCallWorkbook(ds2, book([["NOVEMBER, 2026", two("BA")]]), "NOVEMBER 2026.xlsx");
+  mergeCallWorkbook(ds2, book([["DECEMBER, 2026", monthSheet(31, "BA")]]), "DECEMBER 2026.xlsx");
+  assert.equal(ds2.people.find((p) => p.id === "marsh-ivy").former, true);
+  ds2.rosters = { 2026: { "marsh-ivy": "CA-2", "wren-tom": "CA-1" } };
+  mergeCallWorkbook(ds2, book([["DECEMBER, 2026", monthSheet(31, "BA")]]), "DECEMBER 2026.xlsx");
+  assert.equal(ds2.people.find((p) => p.id === "marsh-ivy").former, undefined); // on leave for a month, still here
+});
+
+test("a role word that fits two residents tells neither it's them, and notes both", () => {
+  const ds = auditDataset();
+  ds.months["2026-12"].rows["thorne-max"].days[3] = { t: "AP" }; // two CA-2s on Acute Pain on 12/3
+  setDaily(ds, "2026-12-03", { rooms: [{ or: "5", surgeon: "A", staff: "Sable", breaks: "AP" }] });
+  const m = createModel(ds);
+  for (const id of ["marsh-ivy", "thorne-max"]) {
+    const d = m.day(id, "2026-12-03");
+    assert.equal(d.roles.some((r) => r.kind === "breaks"), false);
+    assert.match(d.sheetNotes[0], /"AP" for OR 5 breaks on the sheet means one of (Ivy Marsh or Max Thorne|Max Thorne or Ivy Marsh)\./);
+  }
+  assert.deepEqual(m.daily("2026-12-03").unmatched[0].among.sort(), ["marsh-ivy", "thorne-max"]);
 });

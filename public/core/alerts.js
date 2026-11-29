@@ -2,6 +2,7 @@
 // person who turned alerts on is that day.
 import { addDays, diffDays, dow, fmtDate } from "./dates.js";
 import { dayMdas, inCharge, mdaNames, spotOf } from "./attendings.js";
+import { conflictLine } from "./model.js";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -38,6 +39,13 @@ const withMda = (raw) => {
 // Where someone is that day and the MDA they're with: the MDA is who the day is spent with.
 export function whereLine(d) {
   if (!d) return "";
+  // The two sheets disagree about the day: say both (model.js day()).
+  if (d.conflict?.kind === "status") return conflictLine(d);
+  const line = placeLine(d);
+  return d.conflict?.kind === "site" && line ? `${line} The call sheet has you at ${d.conflict.call} today.` : line;
+}
+
+function placeLine(d) {
   const room = d.roles.find((r) => r.kind === "room");
   const breaks = d.roles.find((r) => r.kind === "breaks");
   if (d.alsoBreaks && breaks) return `You're in ${d.roles.some((r) => r.kind === "pat") ? "PAT clinic" : d.label}, plus breaks for OR ${ors(breaks.rooms)}.`;
@@ -82,6 +90,8 @@ const OFF_SHEET = new Set(["va", "chm", "hvsh", "sinai", "pain", "offservice"]);
 // something in the day. They aren't buzzed for it (a night float resident is asleep at 2p).
 export function sheetConcerns(d) {
   if (!d) return true;
+  // Put in a room, on breaks or a procedure while the call sheet has them off: they need to know.
+  if (d.conflict?.kind === "status" && d.conflict.assigned) return true;
   if (d.roles.some((r) => r.kind !== "night")) return true;
   if (["vacation", "off", "holiday", "postcall"].includes(d.status)) return false;
   if (d.call === "NF" || d.call === "10-7" || d.roles.some((r) => r.kind === "night")) return false;

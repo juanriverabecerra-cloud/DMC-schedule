@@ -17,6 +17,7 @@ export const SITES = {
   pain: { short: "Chronic Pain", name: "Chronic Pain service" },
   elective: { short: "Elective", name: "Elective" },
   offservice: { short: "Off-service", name: "Off-service rotation" },
+  away: { short: "Away", name: "Away at a conference" },
 };
 
 // Day codes as typed in the call sheet cells.
@@ -49,13 +50,17 @@ export const CODES = {
   "OB1": { label: "Obstetrics (OB1)", site: "hutzel", group: "Obstetrics" },
   "11-9": { label: "11 to 9", site: "hutzel", group: "Obstetrics", hours: [660, 1260] },
   "TEE": { label: "TEE", site: "harper", group: "Cardiac" },
-  "GLAM": { label: "Conference (GLAM)", site: "elective", group: "Other" },
+  // A conference out of the hospital: not at work that day (no hours, no OR sheet, not on the board).
+  "GLAM": { label: "Conference (GLAM)", site: "away", group: "Other", away: true },
+  "ASA": { label: "ASA conference", site: "away", group: "Other", away: true },
   "ELECT": { label: "Elective", site: "elective", group: "Elective" },
   "ELECT-J": { label: "Elective – Jeopardy", site: "elective", group: "Elective" },
   "NCD": { label: "NCD", site: "harper", group: "Other" },
   // New in the December 2026 sheet.
   "SIM": { label: "Simulation", site: "harper", group: "Other" },
   "PAT/AP": { label: "PAT / Acute Pain", site: "harper", group: "PAT" },
+  "BD/PAT": { label: "Board Runner / PAT", site: "harper", group: "Board Runner" },
+  "U/S": { label: "Ultrasound", site: "harper", group: "Other" },
   "11-6": { label: "11a–6p (OB)", site: "hutzel", group: "Obstetrics", hours: [660, 1080] },
 };
 

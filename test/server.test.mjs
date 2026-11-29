@@ -1925,3 +1925,53 @@ test("the Gmail script sends only the office's emails to the program, oldest fir
   run("setup();");
   assert.deepEqual(triggers, [["deleted", "old"], ["created", "sendProgramEmails", 30]]);
 });
+
+test("on the day itself, tomorrow's sheet built over today's never replaces it", async () => {
+  const { importDecision } = await import("../lib/daily-sync.js");
+  const { roomKeys } = await import("../lib/dataset.js");
+  const today = "2026-03-11";
+  const room = (or, surgeon, staff = `Res${or}`) => ({ or: String(or), surgeon, staff });
+  const posted = { rooms: [1, 2, 3, 4, 5, 6].map((n) => room(n, `Surgeon${n}`)) };
+  posted.postedKeys = roomKeys(posted);
+  const next = (rooms) => ({ date: today, rooms });
+  // Two of six rooms already rewritten for tomorrow: each step on its own looked like a touch-up.
+  const twoNew = [...posted.rooms.slice(0, 4), room(5, "Tomorrow5"), room(6, "Tomorrow6")];
+  assert.match(importDecision(posted, next(twoNew), today).why, /tomorrow's sheet being built over today's/);
+  // Residents cleared from most rooms first: today's stays as it was.
+  const cleared = posted.rooms.map((r, i) => (i < 4 ? { ...r, staff: "" } : r));
+  assert.match(importDecision(posted, next(cleared), today).why, /taken off the sheet/);
+  // Moving someone to another room, an add-on or a cancelled room still goes through.
+  const moved = posted.rooms.map((r, i) => (i === 0 ? { ...r, staff: "Res2" } : i === 1 ? { ...r, staff: "Res1" } : r));
+  assert.equal(importDecision(posted, next(moved), today).apply, true);
+  assert.equal(importDecision(posted, next([...posted.rooms, room(7, "AddOn")]), today).apply, true);
+  assert.equal(importDecision(posted, next(posted.rooms.slice(0, 5)), today).apply, true);
+  // Tomorrow's own sheet isn't held back by today's.
+  assert.equal(importDecision(null, { date: "2026-03-12", rooms: twoNew }, today).apply, true);
+});
+
+test("the Egress tab's own date is kept, and a tab still dated the day before isn't used", async () => {
+  const st = openStore();
+  const sync = await import("../lib/daily-sync.js");
+  const { createModel } = await import("../public/core/model.js");
+  const person = (id) => ({ id, last: `Res${id.toUpperCase()}`, first: "Test", preferred: "Test", cls: "CA-1", canonical: `Res${id.toUpperCase()}, Test`, aliases: [] });
+  const rows = { a: { rotation: "Basic Anesthesia", days: {} }, b: { rotation: "Basic Anesthesia", days: {} } };
+  await st.setJSON("dataset", { people: ["a", "b"].map(person), months: { "2026-03": { rows, days: 31 } }, daily: {}, settings: {}, rotations: {}, directory: { people: {}, places: [] } });
+  await st.delete("daily-sync");
+  await sync.saveSource(st, "1SecretSheetIdForTheTestOnly_egress1");
+  const rooms = [["1", "Smith", "", "M", "ResA"], ["2", "Jones", "", "M", "ResB"], ["3", "Lee", "", "M", "X"]];
+  const egress = [["Board Runner", "Quill", "", "", ""], ["H1 (MOR call)", "Rook", "", "", ""]];
+  const at = new Date("2026-03-10T19:00:00Z"); // 3p; the sheet is for tomorrow
+  const read = async (egressDate) => {
+    const bytes = await fakeWorkbook("2026-03-11", rooms, { egressDate, egress });
+    await sync.syncDaily(st, { now: at, fetchBytes: async () => bytes });
+    const ds = await st.getJSON("dataset");
+    return { saved: ds.daily["2026-03-11"], dl: createModel(ds).daily("2026-03-11") };
+  };
+  let { saved, dl } = await read("2026-03-10"); // still today's tab
+  assert.equal(saved.egressDate, "2026-03-10");
+  assert.equal(dl.runner.mda, null); // not today's board runner shown as tomorrow's
+  assert.deepEqual(dl.attendings, []);
+  ({ saved, dl } = await read("2026-03-11")); // redone for tomorrow
+  assert.equal(dl.runner.mda.name, "Quill");
+  await sync.disconnect(st);
+});

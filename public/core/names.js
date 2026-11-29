@@ -90,7 +90,9 @@ export function isCrnaMark(s) {
 
 // Build a matcher over people records ({id, last, first, preferred, aliases}).
 // Returns match(text, {prefer}) -> id | null. `prefer` is a Set of ids to favour on ties
-// (for example residents whose rotation that day is at Harper).
+// (for example residents whose rotation that day is at Harper). With `prefer`, a misspelling is
+// only read as someone in it: a CRNA or a visiting resident whose name is one letter off a
+// resident's must not put that resident, on vacation or at the VA, in an OR.
 export function createMatcher(people) {
   const index = people.map((p) => {
     const parts = splitName(`${p.last}, ${p.first}${p.preferred && p.preferred !== p.first ? ` (${p.preferred})` : ""}`);
@@ -141,7 +143,7 @@ export function createMatcher(people) {
       const scored = index.map((e) => {
         const ds = [e.parts.lastFull, ...e.parts.lastTokens].map((t) => editDistance(qSig, t));
         return { e, d: Math.min(...ds) };
-      }).filter((x) => x.d <= (qSig.length >= 7 ? 2 : 1) && firstOk(x.e));
+      }).filter((x) => x.d <= (qSig.length >= 7 ? 2 : 1) && firstOk(x.e) && (!prefer || prefer.has(x.e.id)));
       if (scored.length) {
         const best = Math.min(...scored.map((x) => x.d));
         return pick(scored.filter((x) => x.d === best).map((x) => x.e), prefer);
