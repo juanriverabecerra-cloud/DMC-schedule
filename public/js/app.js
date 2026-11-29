@@ -68,6 +68,10 @@ const underMore = (name) => MORE_PAGES.includes(name) && !savedTabs().includes(n
 // for, so this works that out and names it on <html>; the stylesheet does the rest. In the app
 // the phone also says exactly which rectangles are taken.
 let reserved = null;
+// A phone or tablet: an iPhone, an Android, or an iPad, whose Safari calls itself a Mac but has a
+// touch screen (no Mac does).
+const handheld = () => /\b(iPhone|iPad|Android)\b/.test(navigator.userAgent)
+  || (/\bMacintosh\b/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 function screenShape() {
   const probe = h("div", { style: { position: "fixed", visibility: "hidden", pointerEvents: "none", paddingTop: "var(--safe-top)", paddingLeft: "var(--safe-left)", paddingRight: "var(--safe-right)" } });
   document.body.append(probe);
@@ -78,7 +82,7 @@ function screenShape() {
   const current = reserved && Math.abs(reserved.width - innerWidth) <= 1 && Math.abs(reserved.height - innerHeight) <= 1;
   const shape = screenLayout({
     width: innerWidth, height: innerHeight, insets, regions: current ? reserved.regions : [],
-    screenSize: { width: screen.width, height: screen.height }, phone: /\biPhone\b/.test(navigator.userAgent),
+    handheld: handheld(),
   });
   const root = document.documentElement;
   for (const name of ["strip", "corner", "rail", "cam", "dock"]) if (shape[name]) root.dataset[name] = shape[name]; else delete root.dataset[name];
@@ -352,7 +356,7 @@ onMeChange((was, now) => {
 });
 // Scrolled down: the top bar's one-time note steps aside instead of covering cards.
 window.addEventListener("scroll", () => document.documentElement.classList.toggle("scrolled", window.scrollY > 40), { passive: true });
-// The glass tabs on the folding iPhone shrink to the one you're on while you scroll down, so more of
+// The glass tabs on a phone or tablet shrink to the one you're on while you scroll down, so more of
 // the schedule shows, and come back when you scroll up, reach the top, change screens or tap them.
 let tabsY = 0;
 window.addEventListener("scroll", () => {

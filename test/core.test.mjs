@@ -1266,22 +1266,39 @@ test("unfolded and upright, the tabs move from the bottom to a column under the 
   assert.equal(screenLayout({ width: 900, height: 1200, insets: { top: 82 } }).rail, "");
 });
 
-test("the Home Screen web app on the folding iPhone gets the glass tabs too", () => {
-  const phone = true;
-  const at = (o) => { const r = screenLayout({ phone, ...o }); return [r.rail, r.dock]; };
-  // Folded: iOS keeps the camera strip outside the page, so the page is narrower than the screen.
-  // The side beside the strip has no room to spare: the tabs float along the bottom, either way up.
-  assert.deepEqual(at({ width: 382, height: 678, screenSize: { width: 466, height: 678 } }), ["", "bottom"]);
-  assert.deepEqual(at({ width: 593, height: 466, screenSize: { width: 466, height: 678 } }), ["", "bottom"]);
-  // Unfolded, either way up: down the right, whatever size the phone says its screen is.
-  assert.deepEqual(at({ width: 669, height: 951, screenSize: { width: 669, height: 951 } }), ["right", ""]);
-  assert.deepEqual(at({ width: 867, height: 669, screenSize: { width: 669, height: 951 } }), ["right", ""]);
-  assert.deepEqual(at({ width: 867, height: 580, screenSize: { width: 466, height: 678 } }), ["right", ""]);
-  // Every other iPhone, upright or turned, keeps its tab bar; so does an iPad (not an iPhone).
-  assert.deepEqual(at({ width: 393, height: 852, insets: { top: 59 }, screenSize: { width: 393, height: 852 } }), ["", ""]);
-  assert.deepEqual(at({ width: 956, height: 440, insets: { left: 62, right: 62 }, screenSize: { width: 440, height: 956 } }), ["", ""]);
-  assert.equal(screenLayout({ width: 744, height: 1133, insets: { top: 24 }, screenSize: { width: 744, height: 1133 } }).rail, "");
-  assert.equal(screenLayout({ width: 382, height: 678, screenSize: { width: 466, height: 678 } }).dock, ""); // not an iPhone
+test("every phone and tablet gets the glass tabs: down the right on a big screen, along the bottom otherwise", () => {
+  const handheld = true;
+  const at = (o) => { const r = screenLayout({ handheld, ...o }); return [r.rail, r.dock]; };
+  // The folding iPhone's Home Screen web app, folded: iOS keeps the camera strip outside the page,
+  // so the side beside it has no room to spare: the tabs float along the bottom, either way up.
+  assert.deepEqual(at({ width: 382, height: 678 }), ["", "bottom"]);
+  assert.deepEqual(at({ width: 593, height: 466 }), ["", "bottom"]);
+  // Unfolded, either way up: down the right.
+  assert.deepEqual(at({ width: 669, height: 951 }), ["right", ""]);
+  assert.deepEqual(at({ width: 867, height: 669 }), ["right", ""]);
+  assert.deepEqual(at({ width: 867, height: 580 }), ["right", ""]);
+  // Every other iPhone, upright or turned, in Safari, the Home Screen app or the app: along the
+  // bottom, whatever the phone says its camera takes.
+  assert.deepEqual(at({ width: 393, height: 852, insets: { top: 59 } }), ["", "bottom"]);
+  assert.deepEqual(at({ width: 375, height: 667 }), ["", "bottom"]);
+  assert.deepEqual(at({ width: 956, height: 440, insets: { left: 62, right: 62 } }), ["", "bottom"]);
+  assert.deepEqual(at({ width: 402, height: 874, insets: { top: 62 }, regions: [{ kind: "occlusion", x: 140, y: 11, width: 122, height: 37 }] }), ["", "bottom"]);
+  // An Android phone, upright or turned: the same.
+  assert.deepEqual(at({ width: 412, height: 915 }), ["", "bottom"]);
+  assert.deepEqual(at({ width: 915, height: 412, insets: { left: 30 } }), ["", "bottom"]);
+  // An iPad or an Android tablet, upright or turned: down the right, like the unfolded iPhone.
+  assert.deepEqual(at({ width: 744, height: 1133, insets: { top: 24 } }), ["right", ""]);
+  assert.deepEqual(at({ width: 1376, height: 1032, insets: { top: 24 } }), ["right", ""]);
+  assert.deepEqual(at({ width: 800, height: 1280 }), ["right", ""]);
+  // An iPad app beside another app, in a window too narrow to spare a column: along the bottom.
+  assert.deepEqual(at({ width: 320, height: 1032, insets: { top: 24 } }), ["", "bottom"]);
+  // The folding iPhone's app still puts them in the camera strip.
+  assert.equal(screenLayout({ handheld, width: 466, height: 678, insets: { right: 85 } }).dock, "");
+  // A computer keeps the tab bar or the left rail.
+  for (const o of [{ width: 382, height: 678 }, { width: 744, height: 1133, insets: { top: 24 } }, { width: 1280, height: 800 }]) {
+    const r = screenLayout(o);
+    assert.deepEqual([r.rail, r.dock], ["", ""]);
+  }
 });
 
 test("a clock in one corner of the top margin leaves the rest of the row to the header", () => {

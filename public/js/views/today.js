@@ -2,7 +2,7 @@ import { h, icon, card, dayChips, personRow, notice, emptyState } from "../ui.js
 import { local } from "../api.js";
 import { todayLayout } from "../../core/layout.js";
 import { eventsTodayCard, rsvpTodayCard } from "./events.js";
-import { fmtDate, addDays, startOfWeek, DOW_LETTER, parts, monthKey, addMonths, fmtMonth } from "../../core/dates.js";
+import { fmtDate, addDays, diffDays, startOfWeek, DOW_LETTER, MONTH_SHORT, parts, monthKey, addMonths, fmtMonth } from "../../core/dates.js";
 import { headline } from "../../core/model.js";
 import { SITES } from "../../core/codes.js";
 import { weekHours, hoursReport } from "../../core/hours.js";
@@ -46,11 +46,11 @@ function markColor(d) {
   return "transparent";
 }
 
-export function weekStrip(ctx, pid) {
+// One week, Sunday to Saturday, a day per button.
+export function weekStrip(ctx, pid, ws = startOfWeek(ctx.state.date)) {
   const { model, state } = ctx;
-  const ws = startOfWeek(state.date);
   const golden = goldenDays(model, pid, addDays(ws, -1), addDays(ws, 6)); // Sunday belongs to the weekend before
-  return h("div", { class: "week" }, Array.from({ length: 7 }, (_, i) => {
+  return h("div", { class: "week", role: "group", "aria-label": weekRange(ws) }, Array.from({ length: 7 }, (_, i) => {
     const date = addDays(ws, i);
     const d = model.day(pid, date);
     const decor = dayDecor(model, pid, date);
@@ -61,6 +61,71 @@ export function weekStrip(ctx, pid) {
       onclick: () => ctx.setDate(date),
     }, decor ? h("span", { class: "decor", title: decor.label, "aria-hidden": "true" }, decor.emoji) : null, h("span", { class: "l" }, DOW_LETTER[i]), h("span", { class: "d" }, parts(date).d), h("span", { class: "c" }, shortCode(d)), h("i", { class: "bar" }));
   }));
+}
+
+const WEEKS_BACK = 8, WEEKS_AHEAD = 12;
+function weekRange(ws) {
+  const a = parts(ws), b = parts(addDays(ws, 6));
+  return `${MONTH_SHORT[a.m - 1]} ${a.d} – ${b.m === a.m ? "" : `${MONTH_SHORT[b.m - 1]} `}${b.d}`;
+}
+function weekName(ws, today) {
+  const n = Math.round(diffDays(startOfWeek(today), ws) / 7);
+  return n === 0 ? "This week" : n === 1 ? "Next week" : n === -1 ? "Last week" : n > 1 ? `In ${n} weeks` : `${-n} weeks ago`;
+}
+// The week swiped to, kept while the screen redraws on the same day (the sheet refreshing).
+let weekShown = null;
+
+// This week, and a swipe sideways for the weeks before and after it, as far as the call sheets go.
+// Tapping a day in another week opens that day, which makes its week the one shown.
+export function weekCard(ctx, pid) {
+  const { model, state } = ctx;
+  const anchor = startOfWeek(state.date);
+  const weeks = [];
+  for (let i = -WEEKS_BACK; i <= WEEKS_AHEAD; i++) {
+    const ws = addDays(anchor, i * 7);
+    if (i === 0 || model.hasCall(ws) || model.hasCall(addDays(ws, 6))) weeks.push(ws);
+  }
+  if (weekShown?.anchor !== anchor || !weeks.includes(weekShown.week)) weekShown = { anchor, week: anchor };
+  let at = weeks.indexOf(weekShown.week);
+  const title = h("span", null, weekName(weeks[at], state.today));
+  const range = h("span", { class: "week-range" }, weekRange(weeks[at]));
+  // Each tap counts, even one made while the last week is still sliding in.
+  let goal = null;
+  const step = (n) => {
+    goal = Math.max(0, Math.min(weeks.length - 1, (goal ?? at) + n));
+    pager.scrollTo({ left: goal * pager.clientWidth, behavior: "smooth" });
+  };
+  const back = h("button", { class: "week-step", "aria-label": "Week before", onclick: () => step(-1) }, icon("left"));
+  const ahead = h("button", { class: "week-step", "aria-label": "Week after", onclick: () => step(1) }, icon("right"));
+  const show = () => {
+    title.textContent = weekName(weeks[at], state.today);
+    range.textContent = weekRange(weeks[at]);
+    back.disabled = at === 0;
+    ahead.disabled = at === weeks.length - 1;
+    weekShown = { anchor, week: weeks[at] };
+  };
+  const pager = h("div", {
+    class: "week-pager",
+    onscroll: () => {
+      if (placing || !pager.isConnected || !pager.clientWidth) return;
+      const i = Math.max(0, Math.min(weeks.length - 1, Math.round(pager.scrollLeft / pager.clientWidth)));
+      if (i !== at) { at = i; show(); }
+      if (at === goal) goal = null;
+    },
+  }, weeks.map((ws) => weekStrip(ctx, pid, ws)));
+  // Opens on the week it should, once it has a width, and again when the width changes (a turn,
+  // a fold), before anything is drawn. Snapping is off while it's placed: Safari otherwise snaps
+  // back to the first week it laid out.
+  let placing = false;
+  new ResizeObserver(() => {
+    if (!pager.clientWidth) return;
+    placing = true;
+    pager.style.scrollSnapType = "none";
+    pager.scrollLeft = at * pager.clientWidth;
+    requestAnimationFrame(() => requestAnimationFrame(() => { pager.style.scrollSnapType = ""; placing = false; }));
+  }).observe(pager);
+  show();
+  return card(title, pager, { pad: false, right: h("span", { class: "week-nav" }, range, back, ahead) });
 }
 
 export function hoursCard(ctx, pid) {
@@ -236,7 +301,7 @@ export function renderToday(ctx) {
       return quick.length ? card("Quick call", h("ul", { class: "list" }, quick.map((x) => contactRow(ctx, x))), { pad: false, right: h("a", { href: "#/call" }, "All numbers ›") }) : null;
     },
     tonight: () => tonightMini(ctx, { runner: !runnerShown, mdaCall: !callShown }),
-    week: () => card("This week", weekStrip(ctx, pid), { pad: false }),
+    week: () => weekCard(ctx, pid),
     gaps: () => {
       const gaps = dayGaps(model, state.date).filter((g) => g.level === "gap" && (g.people || []).length === 0);
       return gaps.length && p.cls !== "PGY-1" ? notice("gap", "alert", h("b", null, "Coverage gap: "), gaps.map((g) => g.title).join("; "), " ", h("a", { href: "#/gaps" }, "Details")) : null;
