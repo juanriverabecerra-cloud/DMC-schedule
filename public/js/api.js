@@ -28,7 +28,7 @@ export class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-export async function api(path, { method = "GET", body, headers = {}, raw = false } = {}) {
+export async function api(path, { method = "GET", body, headers = {}, raw = false, keepalive = false } = {}) {
   const h = { ...headers };
   const passcode = local.get("passcode");
   const admin = local.get("adminKey");
@@ -39,7 +39,7 @@ export async function api(path, { method = "GET", body, headers = {}, raw = fals
     payload = JSON.stringify(body);
     h["content-type"] = "application/json";
   }
-  const res = await fetch(path, { method, headers: h, body: payload });
+  const res = await fetch(path, { method, headers: h, body: payload, ...(keepalive ? { keepalive: true } : {}) });
   if (raw) {
     if (!res.ok) throw new ApiError(`Request failed (${res.status})`, res.status);
     return res;

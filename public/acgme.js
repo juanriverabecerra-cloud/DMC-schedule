@@ -271,6 +271,13 @@
   // Each tap of Log cases loads this script again on the same page, so the one watcher lives on
   // the page itself: a newer tap replaces it rather than adding a second one (which, with Case IDs
   // left blank, could take a different case's Submit for its own).
+  // A Case ID changed here before Submit still counts (the app takes the new one, as ACGME has
+  // it), as long as the date is still the case's: both changed, it's likely another case typed
+  // over this one, and the next tap asks instead.
+  function sameDate(a, b) {
+    var x = String(a || "").match(/\d+/g), y = String(b || "").match(/\d+/g);
+    return !!(x && y && x.length >= 3 && y.length >= 3 && +x[0] === +y[0] && +x[1] === +y[1] && +x[2] % 100 === +y[2] % 100);
+  }
   function watchSubmit(c) {
     var btn = document.getElementById(onPhone ? "submitCaseButton" : "submitButton");
     if (!btn) return;
@@ -279,9 +286,14 @@
     var watched = function () {
       var id = caseIdInput();
       var hasCodes = onPhone ? $("#selectedCodesTableBody tr").length > 0 : !!form.querySelector("input.cbprocedureid:checked");
-      var ok = (!$.fn.valid || $(form).valid()) && hasCodes && id && norm(id.value) === norm(c.caseId);
-      if (!ok) return;
-      var body = JSON.stringify({ entered: [c.id] });
+      if (!id || !hasCodes || ($.fn.valid && !$(form).valid())) return;
+      var typed = String(id.value || "").replace(/\s+/g, " ").trim();
+      var renamed = norm(typed) !== norm(c.caseId);
+      var d = dateInput();
+      if (renamed && !(d && sameDate(d.value, c.date))) return;
+      var sent = { entered: [c.id] };
+      if (renamed) { sent.caseIds = {}; sent.caseIds[c.id] = typed; }
+      var body = JSON.stringify(sent);
       if (!(navigator.sendBeacon && navigator.sendBeacon(api, body))) fetch(api, { method: "POST", body: body, keepalive: true }).catch(function () {});
     };
     btn.addEventListener("click", watched, true);

@@ -31,7 +31,7 @@ import { syncWidget, reloadWidgets, onWidgetOpen, onAlertTap, onScreenRegions } 
 import { watchInstall } from "./install.js";
 import { retryUpload } from "./logged.js";
 import { loadInbox, inboxCounts } from "./views/inbox.js";
-import { onCaseLogChange, hasUnsent, syncCaseLog, loadCaseLog } from "./cases.js";
+import { onCaseLogChange, hasUnsent, syncCaseLog, loadCaseLog, flushCaseLog, caseLog } from "./cases.js";
 import { onMeChange } from "./me.js";
 import { checkMilestones, loadingLine } from "./delight.js";
 import { loadSwaps } from "./views/requests.js";
@@ -347,10 +347,14 @@ function rollToNewDay() {
 
 window.addEventListener("hashchange", () => { closeSheet(); render(); window.scrollTo({ top: 0 }); });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
+  // Off to Safari for ACGME, say: case log changes not sent yet go before the app is paused.
+  if (document.visibilityState !== "visible") { flushCaseLog(state.me); return; }
   rollToNewDay();
   reload({ quiet: true });
+  // Back, often from ACGME's page: cases just entered there show as entered straight away.
+  if (state.me && caseLog(state.me).loadedAt) loadCaseLog(state.me);
 });
+window.addEventListener("pagehide", () => flushCaseLog(state.me));
 window.addEventListener("online", () => {
   reload({ quiet: true });
   if (state.me && hasUnsent(state.me)) syncCaseLog(state.me).catch(() => {});

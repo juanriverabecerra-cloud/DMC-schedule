@@ -2,7 +2,7 @@
 // what was done (often one preset) and nothing else. Every tap saves. ACGME's own page then gets
 // them one tap at a time through the "Log cases" bookmark (see public/acgme.js).
 import { h, icon, notice, toast, openSheet, closeSheet, copyText, safely } from "../ui.js";
-import { fmtDate, addDays, nowMinutesLocal, diffDays, todayLocal } from "../../core/dates.js";
+import { fmtDate, fmtTime, addDays, nowMinutesLocal, diffDays, todayLocal } from "../../core/dates.js";
 import {
   AGES, ACGME_SITES, ACGME_ADD, SECTIONS, PRESETS, PROCEDURES, kindInfo, dayCases, startingCards, blankCase, pageLayout,
   DEFAULT_NAMING, NAMING_STYLES, ID_PARTS, DATE_FORMATS, SEPARATORS, CASE_ID_MAX, cleanNaming, styleOf, withStyle, planIds, lastUsed,
@@ -247,6 +247,24 @@ function deleteCase(pid, c) {
   if (c.slot) setDayNote(pid, c.day, { hidden: [...new Set([...dayNote(pid, c.day).hidden, c.slot])] });
 }
 
+// When a case was marked as in ACGME, in words: "today at 5:02p", "Mon 11/30 at 5:02p".
+function enteredWhen(c) {
+  const at = new Date(c.enteredAt);
+  if (Number.isNaN(at.getTime())) return "";
+  const day = todayLocal(at);
+  return `${day === todayLocal() ? "today" : fmtDate(day)} at ${fmtTime(nowMinutesLocal(at))}`;
+}
+
+// Already in ACGME (entered by hand, or under a Case ID changed there): marked, never deleted, so
+// it still counts and its running number isn't handed out again.
+function markInAcgme(ctx, pid, c, after) {
+  const saved = c.id ? c : saveCase(pid, c);
+  markCasesEntered(pid, [saved.id], true);
+  after?.();
+  ctx.render();
+  toast(`${saved.caseId || "Case"} marked as in ACGME`);
+}
+
 const ageOf = (c) => AGES.find((a) => a.key === c.age);
 // The folded line: who, how old, ASA and what was done.
 const lineOf = (c) => [c.supervisor?.last || "", ageOf(c)?.tap || "", summary(c)].filter(Boolean).join(" · ") || "Nothing picked yet";
@@ -257,11 +275,31 @@ function caseCard(ctx, pid, day, c, index, { open, next }) {
   const num = h("span", { class: "case-num" }, String(index + 1));
   const where = c.or ? h("span", { class: "muted" }, ` · OR ${c.or}`) : null;
 
+  // In ACGME: folded to one line. Opened, its Case ID can be fixed to match ACGME's, and a case
+  // marked by mistake can go back to waiting.
+  if (c.enteredAt && !open) {
+    return h("section", { class: "card case done slim", "data-case": key, role: "button", tabindex: "0", "aria-label": `Case ${index + 1}, ${c.caseId || "no Case ID"}, in ACGME. Open`,
+      onclick: () => openCase(ctx, c.day, key), onkeydown: (e) => { if (e.key === "Enter") openCase(ctx, c.day, key); } },
+      h("div", { class: "case-head" }, num, h("div", { class: "case-id" }, h("span", { class: "n" }, c.caseId || "No Case ID"), where), statusPill(c), icon("down", 'class="chev"')),
+      h("div", { class: "case-line" }, lineOf(c)));
+  }
   if (c.enteredAt) {
     return h("section", { class: "card case done", "data-case": key },
-      h("div", { class: "case-head" }, num, h("div", { class: "case-id" }, c.caseId || "No Case ID", where), statusPill(c)),
+      h("div", { class: "case-head" }, num,
+        h("button", { class: "case-id link", title: "Rename", "aria-label": `Case ID ${c.caseId || "blank"}. Rename to match ACGME`, onclick: () => renameCase(ctx, pid, c) },
+          h("span", { class: "n" }, c.caseId || "No Case ID"), where, icon("edit", 'class="pen"')),
+        statusPill(c),
+        h("button", { class: "iconbtn sm", "aria-label": "Fold this case", onclick: () => openCase(ctx, c.day, "") }, icon("up"))),
       h("div", { class: "case-line" }, lineOf(c)),
-      h("div", { class: "btnrow", style: { marginTop: "8px" } }, h("button", { class: "btn sm ghost", onclick: () => markCasesEntered(pid, [c.id], false).then(() => ctx.render()) }, "Not in ACGME after all")));
+      h("p", { class: "small muted", style: { margin: "10px 0 0" } }, `Marked as entered in ACGME ${enteredWhen(c)}. If ACGME has it under another Case ID, tap the ID to match it.`),
+      h("div", { class: "cf-foot" },
+        h("button", { class: "btn sm ghost", onclick: () => {
+          if (!confirm(`Mark ${c.caseId || "this case"} as not entered? Only if it never went into ACGME: it goes back to waiting, and Log cases fills it again.`)) return;
+          markCasesEntered(pid, [c.id], false);
+          ctx.render();
+          toast("Back to waiting for ACGME");
+        } }, "Mark as not entered"),
+        h("button", { class: "btn sm primary", onclick: () => openCase(ctx, c.day, next ? formKey(next) : "") }, next ? "Next case" : "Done", next ? icon("down") : icon("check"))));
   }
 
   if (!open) {
@@ -339,12 +377,13 @@ function caseCard(ctx, pid, day, c, index, { open, next }) {
 
   const foot = h("div", { class: "cf-foot" },
     h("button", { class: "btn sm ghost danger", onclick: () => {
-      if (c.id && !confirm("Delete this case? It isn't in ACGME yet, so nothing there changes.")) return;
+      if (c.id && !confirm("Delete this case from the app? Nothing in ACGME changes. If you already entered it there, cancel and tap In ACGME instead.")) return;
       deleteCase(pid, c);
       openFor.set(c.day, next ? formKey(next) : "");
       ctx.render();
       toast(c.id ? "Case deleted" : "Taken off this day");
-    } }, icon("trash"), c.id ? "Delete case" : "Not a case"),
+    } }, icon("trash"), c.id ? "Delete" : "Not a case"),
+    isReady(c) ? h("button", { class: "btn sm ghost", title: "Already entered in ACGME (by hand, or under another Case ID)", onclick: () => markInAcgme(ctx, pid, c, () => openFor.set(c.day, next ? formKey(next) : "")) }, icon("check"), "In ACGME") : null,
     h("button", { class: "btn sm primary", onclick: () => openCase(ctx, c.day, next ? formKey(next) : "") }, next ? "Next case" : "Done", next ? icon("down") : icon("check")));
 
   return h("section", { class: `card case open${isReady(c) ? " ready" : ""}${c.id ? "" : " fresh"}`, "data-case": key }, head, form, foot);
@@ -677,8 +716,9 @@ export function openSavedSheet(ctx) {
     }
     const incomplete = all.filter((c) => !isReady(c));
     const days = [...new Set(all.map((c) => c.day))];
-    body.replaceChildren(
-      h("p", { class: "small muted", style: { marginTop: 0 } }, "Saved in your case log and waiting for ACGME. Delete any you won't enter; nothing in ACGME changes."),
+    // (replaceChildren writes a null out as the word "null", so the missing pieces are dropped.)
+    body.replaceChildren(...[
+      h("p", { class: "small muted", style: { marginTop: 0 } }, "Saved in your case log and waiting for ACGME. Already entered one yourself? Tap ✓ to mark it. Delete any you won't enter; nothing in ACGME changes."),
       incomplete.length ? h("div", { class: "btnrow", style: { marginBottom: "12px" } }, h("button", { class: "btn sm danger", onclick: () => {
         if (confirm(`Delete the ${plural(incomplete.length, "case")} still missing details? This can't be undone.`)) { remove(incomplete); toast(`${plural(incomplete.length, "case")} deleted`); }
       } }, icon("trash"), `Delete the ${plural(incomplete.length, "incomplete case")}`)) : null,
@@ -688,9 +728,10 @@ export function openSavedSheet(ctx) {
           h("button", { class: "main saved-open", onclick: () => { openFor.set(c.day, formKey(c)); closeSheet(); if (ctx.state.date !== c.day) ctx.setDate(c.day); else ctx.render(); scrollToCase(formKey(c)); } },
             h("div", { class: "name" }, h("span", { class: "n mono" }, c.caseId || "No Case ID"), statusPill(c)),
             h("div", { class: "sub" }, lineOf(c))),
+          isReady(c) ? h("button", { class: "iconbtn sm", "aria-label": `${c.caseId || "This case"} is already in ACGME`, title: "Already in ACGME", onclick: () => { markInAcgme(ctx, pid, c); draw(); } }, icon("check")) : null,
           h("button", { class: "iconbtn sm danger", "aria-label": `Delete ${c.caseId || "this case"}`, onclick: () => {
-            if (confirm(`Delete ${c.caseId || "this case"}? It isn't in ACGME, and this can't be undone.`)) { remove([c]); toast("Case deleted"); }
-          } }, icon("trash"))))))));
+            if (confirm(`Delete ${c.caseId || "this case"} from the app? Nothing in ACGME changes, and this can't be undone.`)) { remove([c]); toast("Case deleted"); }
+          } }, icon("trash")))))))].filter(Boolean));
   }
   draw();
   openSheet("Saved, not in ACGME yet", body);

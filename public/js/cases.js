@@ -8,7 +8,7 @@ let timer = null;
 let inFlight = null;
 const listeners = new Set();
 
-const blank = (pid) => ({ pid, cases: {}, days: {}, learned: {}, helper: "", helperSeenAt: "", naming: null, acgmeCount: null, owned: true, dirty: [], removed: [], dirtyDays: [], dirtyNaming: false, loadedAt: "", syncError: "" });
+const blank = (pid) => ({ pid, cases: {}, days: {}, learned: {}, helper: "", helperSeenAt: "", naming: null, acgmeCount: null, owned: true, dirty: [], removed: [], dirtyDays: [], dirtyNaming: false, loadedAt: "", serverAt: "", syncError: "" });
 function current(pid) {
   if (!log || log.pid !== pid) log = blank(pid);
   return log;
@@ -44,7 +44,8 @@ export function removeCase(pid, id) {
   L.dirty = L.dirty.filter((x) => x !== id);
   if (!L.removed.includes(id)) L.removed.push(id);
   persist();
-  soon(pid);
+  // Straight to the server, so ACGME's page (often opened next) doesn't offer it again.
+  soon(pid, 250);
 }
 
 export function setDayNote(pid, date, note) {
@@ -65,13 +66,16 @@ export function setNaming(pid, naming) {
   soon(pid);
 }
 
-// Server copy, with anything this phone hasn't sent yet laid on top.
+// Server copy, with anything this phone hasn't sent yet laid on top. Answers can arrive out of
+// order (a slow read that started before a save): one older than the copy already here is
+// ignored, so a deleted case never comes back and a change never flips back. False if ignored.
 function absorb(pid, body) {
   const L = current(pid);
+  if (body.updatedAt && L.serverAt && body.updatedAt < L.serverAt) return false;
   if (body.owned === false) {
     Object.assign(L, { owned: false, otherCount: body.count || 0 });
     persist();
-    return;
+    return true;
   }
   const cases = Object.fromEntries((body.cases || []).map((c) => [c.id, c]));
   for (const id of L.dirty) if (L.cases[id]) cases[id] = L.cases[id];
@@ -81,8 +85,9 @@ function absorb(pid, body) {
   const naming = L.dirtyNaming ? L.naming : body.naming || null;
   // ACGME's count toward the minimums comes with a read of the log, not with each save.
   const minimums = body.minimums !== undefined ? body.minimums : L.minimums || null;
-  Object.assign(L, { owned: true, cases, days, naming, minimums, acgmeCount: body.acgmeCount || null, learned: body.learned || {}, supervisorList: Array.isArray(body.supervisors) && body.supervisors.length ? body.supervisors : L.supervisorList || [], helper: body.helper || "", helperSeenAt: body.helperSeenAt || "", devices: body.devices || 1, loadedAt: new Date().toISOString(), syncError: "" });
+  Object.assign(L, { owned: true, cases, days, naming, minimums, acgmeCount: body.acgmeCount || null, learned: body.learned || {}, supervisorList: Array.isArray(body.supervisors) && body.supervisors.length ? body.supervisors : L.supervisorList || [], helper: body.helper || "", helperSeenAt: body.helperSeenAt || "", devices: body.devices || 1, loadedAt: new Date().toISOString(), serverAt: body.updatedAt || L.serverAt || "", syncError: "" });
   persist();
+  return true;
 }
 
 export async function loadCaseLog(pid) {
@@ -105,10 +110,19 @@ function soon(pid, wait = 1200) {
   timer = setTimeout(() => { syncCaseLog(pid).catch(() => {}); }, wait);
 }
 
+// The app is going to the background (Safari for ACGME, say), where it may be paused before a
+// waiting save runs: anything not sent yet goes now.
+export function flushCaseLog(pid) {
+  if (!pid || !hasUnsent(pid) || !current(pid).owned) return;
+  clearTimeout(timer);
+  syncCaseLog(pid, { leaving: true }).catch(() => {});
+}
+
 // Sends what changed. `join` adds this device to a log that's kept on another one.
-export async function syncCaseLog(pid, { join = false } = {}) {
+export async function syncCaseLog(pid, { join = false, leaving = false } = {}) {
   if (!pid) return;
-  if (inFlight) { await inFlight.catch(() => {}); }
+  // One save at a time: two callers waiting on the same one mustn't both go next.
+  while (inFlight) await inFlight.catch(() => {});
   const L = current(pid);
   if (!L.owned && !join) return;
   const sent = { dirty: [...L.dirty], removed: [...L.removed], days: [...L.dirtyDays], naming: L.dirtyNaming ? L.naming : null };
@@ -120,7 +134,9 @@ export async function syncCaseLog(pid, { join = false } = {}) {
     ...(sent.naming ? { naming: sent.naming } : {}),
     join,
   };
-  inFlight = api(`/api/cases/${encodeURIComponent(pid)}`, { method: "PUT", body, headers: { "x-device-key": deviceKey() } });
+  // Leaving: a request the browser finishes even if the page is paused (it takes up to 64 KB).
+  const keepalive = leaving && JSON.stringify(body).length < 60000;
+  inFlight = api(`/api/cases/${encodeURIComponent(pid)}`, { method: "PUT", body, headers: { "x-device-key": deviceKey() }, keepalive });
   try {
     const res = await inFlight;
     // Only forget what was sent and hasn't changed since.

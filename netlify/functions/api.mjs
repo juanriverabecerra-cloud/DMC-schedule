@@ -204,7 +204,9 @@ export default async function handler(req) {
           await store.update(key, (r) => {
             if (!r) return undefined;
             const next = { ...r, cases: Object.fromEntries(Object.entries(r.cases || {}).map(([id, c]) => [id, { ...c }])) };
-            changed = ids.length ? markEntered(next, ids, true) : 0;
+            // The Case ID it went in with, when the resident changed it on ACGME's page.
+            const caseIds = body.caseIds && typeof body.caseIds === "object" && !Array.isArray(body.caseIds) ? body.caseIds : null;
+            changed = ids.length ? markEntered(next, ids, true, { caseIds }) : 0;
             const newCount = count !== null && r.acgmeCount?.n !== count;
             if (newCount) next.acgmeCount = { n: count, at: new Date().toISOString() };
             return changed || newCount ? next : undefined;

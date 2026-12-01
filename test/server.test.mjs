@@ -1280,6 +1280,114 @@ test("case log: only its own devices read it, ACGME's page gets ready cases, and
   assert.equal((await call("GET", "/api/cases/doe-jane", undefined, phone)).body.minimums.lines.length, 3);
 });
 
+test("case log: a Case ID changed on ACGME's page still counts, and a device that hadn't heard can't rename it", async () => {
+  const { setDaily } = await import("../lib/dataset.js");
+  const st = openStore();
+  const person = (id, last, first, cls) => ({ id, last, first, preferred: first, cls, canonical: `${last}, ${first}`, aliases: [] });
+  const ds = {
+    people: [person("pike-ana", "Pike", "Ana", "CA-1")],
+    months: { "2026-11": { rows: { "pike-ana": { rotation: "Basic Anesthesia", days: { 16: { t: "BA" } } } }, days: 30 } },
+    daily: {}, settings: {}, rotations: {}, directory: { people: {}, places: [] },
+  };
+  setDaily(ds, "2026-11-16", { rooms: [{ or: "4", surgeon: "Rook", cases: "3", mda: "Smith", staff: "Pike" }] });
+  await st.setJSON("dataset", ds);
+  await st.delete("cases/pike-ana");
+  const phone = { ...viewer, "x-device-key": "pike-phone-0123456789" };
+  const kase = (n, extra = {}) => ({ id: `pikecase0${n}`, day: "2026-11-16", date: "2026-11-16", kind: "or", slot: `2026-11-16|4|${n}`, seq: n, or: "4", surgeon: "Rook", word: "Rook", caseId: `11/16/26-Rook-${n}`, site: "harper", supervisor: { last: "Smith", first: "Alex" }, age: "d", asa: "2", group: "proc", codes: ["general"], updatedAt: "2026-11-16T22:00:00.000Z", ...extra });
+
+  let r = await call("PUT", "/api/cases/pike-ana", { cases: [kase(1), kase(2), kase(3)] }, phone);
+  assert.equal(r.status, 200);
+  const first = r.body.updatedAt;
+  assert.ok(first, "each copy says when the log last changed");
+  const helper = new URL(r.body.helper).searchParams.get("k");
+  const post = (body) => api(new Request(`http://localhost/api/acgme/${helper}`, { method: "POST", body: JSON.stringify(body) })).then((x) => x.json());
+
+  // Submit on ACGME's page after changing the Case ID there: entered, under the ID ACGME has.
+  assert.deepEqual(await post({ entered: ["pikecase02"], caseIds: { pikecase02: "11/16/26-Rook-B" } }), { ok: true, changed: 1 });
+  r = await call("GET", "/api/cases/pike-ana", undefined, phone);
+  const two = r.body.cases.find((c) => c.id === "pikecase02");
+  assert.ok(two.enteredAt);
+  assert.equal(two.caseId, "11/16/26-Rook-B");
+  assert.equal(two.customId, true);
+  assert.ok(r.body.updatedAt > first, "the copy is newer than the one before");
+  // ACGME's page reporting it again, as typed, changes nothing; junk in caseIds is ignored.
+  assert.equal((await post({ entered: ["pikecase02"], caseIds: { pikecase02: "11/16/26-Rook-B" } })).changed, 0);
+  assert.equal((await post({ entered: ["pikecase03"], caseIds: ["not", "a", "map"] })).changed, 1);
+  r = await call("GET", "/api/cases/pike-ana", undefined, phone);
+  assert.equal(r.body.cases.find((c) => c.id === "pikecase03").caseId, "11/16/26-Rook-3");
+
+  // The phone hadn't heard: it renumbers its "waiting" copy (case 1 deleted, so 2 would become
+  // Rook-1) and sends it. ACGME has Rook-B: the case stays entered, under that ID, with the edit.
+  r = await call("PUT", "/api/cases/pike-ana", { removed: ["pikecase01"], cases: [kase(2, { caseId: "11/16/26-Rook-1", asa: "3", updatedAt: new Date().toISOString() })] }, phone);
+  const kept = r.body.cases.find((c) => c.id === "pikecase02");
+  assert.equal(kept.caseId, "11/16/26-Rook-B");
+  assert.ok(kept.enteredAt);
+  assert.equal(kept.asa, "3", "its other edits stand");
+  assert.ok(!r.body.cases.some((c) => c.id === "pikecase01"));
+  // A device that knows it's entered can still rename it (to match ACGME by hand).
+  r = await call("PUT", "/api/cases/pike-ana", { cases: [{ ...kept, caseId: "11/16/26-Rook-2", updatedAt: new Date().toISOString() }] }, phone);
+  assert.equal(r.body.cases.find((c) => c.id === "pikecase02").caseId, "11/16/26-Rook-2");
+});
+
+// The phone's copy of the case log: answers from the server can come back out of order (a slow read
+// that started before a save). An older one never brings back a deleted case or undoes a change,
+// and what's waiting is sent, in one piece, before the app goes to the background.
+test("case log on the phone: an out-of-date answer never brings a deleted case back", async () => {
+  const cases = await import("../public/js/cases.js");
+  const pid = "pike-ana";
+  const view = (list, updatedAt) => ({ owned: true, cases: list, days: {}, learned: {}, updatedAt, helper: "", supervisors: [] });
+  const one = { id: "phonecase01", day: "2026-11-16", date: "2026-11-16", caseId: "11/16/26-Rook-1", seq: 1, codes: [] };
+  const two = { ...one, id: "phonecase02", caseId: "11/16/26-Rook-2", seq: 2 };
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  // Each request waits until the test answers it.
+  globalThis.fetch = (url, opts = {}) => new Promise((resolve) => {
+    calls.push({ url, opts, answer: (body) => resolve(new Response(JSON.stringify(body), { status: 200 })) });
+  });
+  const nextCall = async () => { while (!calls.length) await new Promise((r) => setTimeout(r, 5)); return calls.shift(); };
+  try {
+    const loaded = cases.loadCaseLog(pid);
+    (await nextCall()).answer(view([one, two], "2026-11-16T22:00:00.000Z"));
+    await loaded;
+    assert.deepEqual(cases.allCases(pid).map((c) => c.id), ["phonecase01", "phonecase02"]);
+
+    // A read starts (the screen redrew), then the case is deleted and saved before that read answers.
+    const slowRead = cases.loadCaseLog(pid);
+    const read = await nextCall();
+    cases.removeCase(pid, "phonecase01");
+    const saving = cases.syncCaseLog(pid);
+    const save = await nextCall();
+    assert.equal(save.opts.method, "PUT");
+    assert.deepEqual(JSON.parse(save.opts.body).removed, ["phonecase01"]);
+    save.answer(view([two], "2026-11-16T22:05:00.000Z"));
+    await saving;
+    assert.equal(cases.hasUnsent(pid), false);
+    // The read, from before the save, arrives last: ignored.
+    read.answer(view([one, two], "2026-11-16T22:00:00.000Z"));
+    await slowRead;
+    assert.deepEqual(cases.allCases(pid).map((c) => c.id), ["phonecase02"], "the deleted case stays deleted");
+    // A newer answer is taken as usual.
+    const fresh = cases.loadCaseLog(pid);
+    (await nextCall()).answer(view([{ ...two, enteredAt: "2026-11-16T22:06:00.000Z" }], "2026-11-16T22:06:00.000Z"));
+    await fresh;
+    assert.ok(cases.allCases(pid)[0].enteredAt, "entered on ACGME's page, and the phone hears it");
+
+    // Leaving for Safari: what's waiting goes now, in a request the browser finishes in the background.
+    cases.saveCase(pid, { ...cases.allCases(pid)[0], comments: "after" });
+    cases.flushCaseLog(pid);
+    const leaving = await nextCall();
+    assert.equal(leaving.opts.method, "PUT");
+    assert.equal(leaving.opts.keepalive, true);
+    leaving.answer(view([{ ...two, comments: "after" }], "2026-11-16T22:07:00.000Z"));
+    // Anything left over (the delete's own timer) answers at once.
+    globalThis.fetch = async () => new Response(JSON.stringify(view([{ ...two, comments: "after" }], "2026-11-16T22:07:00.000Z")), { status: 200 });
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(cases.hasUnsent(pid), false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 // A made-up "Anesthesiology Minimum" report as ACGME's site hands it out: an old-style .xls (BIFF8
 // in an OLE2 compound file). Its shared strings run on into a CONTINUE record in the middle of a
 // string, as long reports do. Synthetic: no real resident or numbers.
